@@ -4,7 +4,6 @@ set -e
 ENV_FILE="./.env"
 ACTIVE_FILE="./.active_env"
 COMPOSE="docker compose --env-file $ENV_FILE -f deployments/docker-compose.yml"
-NGINX_CONF="deployments/nginx/default.conf"
 
 if [ ! -f "$ACTIVE_FILE" ]; then
     echo "blue" > "$ACTIVE_FILE"
@@ -14,8 +13,10 @@ ACTIVE_ENV=$(cat "$ACTIVE_FILE")
 
 if [ "$ACTIVE_ENV" = "blue" ]; then
     IDLE_ENV="green"
+    IDLE_PORT=18081
 else
     IDLE_ENV="blue"
+    IDLE_PORT=18080
 fi
 
 echo "=========================================================="
@@ -41,7 +42,7 @@ HEALTHY=false
 
 while [ $ATTEMPTS -lt $MAX_ATTEMPTS ]; do
     STATUS=$(docker exec "bima-chat-backend-$IDLE_ENV" sh -c \
-        'bun -e "fetch(\"http://localhost:8080/api/chat/channels\").then(r=>r.json()).then(d=>console.log(d.length>0?\"ok\":\"fail\")).catch(()=>console.log(\"fail\"))"' \
+        'bun -e "fetch(\"http://127.0.0.1:'"$IDLE_PORT"'/api/chat/channels\").then(r=>r.json()).then(d=>console.log(d.length>0?\"ok\":\"fail\")).catch(()=>console.log(\"fail\"))"' \
         2>/dev/null || echo "fail")
 
     if [ "$STATUS" = "ok" ]; then
@@ -62,14 +63,13 @@ fi
 
 echo "✅ $IDLE_ENV environment is healthy!"
 
-# 4. Pastikan Nginx sudah berjalan
-$COMPOSE up -d chat-nginx
-
-# 5. Switch upstream Nginx ke environment baru (hot-reload, ZERO DOWNTIME)
+# 4. Arahkan upstream Nginx ke environment baru
 echo "🔄 Switching Nginx upstream traffic to $IDLE_ENV..."
-sed -i -E "s/server bima-chat-backend-(blue|green):8080/server bima-chat-backend-$IDLE_ENV:8080/g" "$NGINX_CONF"
-sed -i -E "s/server bima-chat-frontend-(blue|green):5173/server bima-chat-frontend-$IDLE_ENV:5173/g" "$NGINX_CONF"
+./scripts/write-upstreams.sh "$IDLE_ENV"
 
+# 5. Pastikan Nginx berjalan, lalu hot-reload (ZERO DOWNTIME)
+# --no-deps: jangan ikut menyalakan/membuat ulang environment lama
+$COMPOSE up -d --no-deps chat-nginx
 echo "⚡ Hot-reloading Nginx (Zero Downtime)..."
 docker exec bima-chat-nginx nginx -s reload 2>/dev/null || $COMPOSE restart chat-nginx
 

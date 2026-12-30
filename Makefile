@@ -28,14 +28,15 @@ update:
 	@echo "💾 Auto-backup database sebelum update..."
 	@docker exec bima-chat-postgres pg_dump -U $$(grep -E '^DB_USER=' .env 2>/dev/null | cut -d '=' -f2 || echo bimachat_user) $$(grep -E '^DB_NAME=' .env 2>/dev/null | cut -d '=' -f2 || echo bima_chat_db) > backups/bima_chat_autobackup_$$(date +%Y%m%d_%H%M%S).sql 2>/dev/null || echo "⚠️ Lewati backup jika container postgres belum running"
 	@echo "📥 Mengambil kode terbaru dari Git..."
-	git checkout -- deployments/nginx/default.conf 2>/dev/null || true
 	git pull origin main || true
 	@echo "🚀 Memulai proses Zero-Downtime Blue-Green Deployment..."
 	./scripts/deploy-blue-green.sh
 
 up:
 	@echo "🚀 Menjalankan BIMA Chat..."
+	./scripts/write-upstreams.sh blue
 	$(COMPOSE_CMD) up -d --build postgres redis backend-blue frontend-blue chat-nginx
+	@docker exec bima-chat-nginx nginx -s reload 2>/dev/null || true
 	@echo "blue" > .active_env
 	@echo "✅ BIMA Chat aktif di port 8095!"
 

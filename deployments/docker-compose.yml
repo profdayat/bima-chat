@@ -1,18 +1,24 @@
 name: bima-chat
 
+# Semua service memakai network host, jadi Docker tidak perlu membuat network/subnet baru.
+# (Pool subnet Docker di server dev sudah habis.) Service internal hanya bind ke 127.0.0.1.
+#
+#   nginx     8095 (publik)
+#   backend   blue 18080 | green 18081
+#   frontend  blue 15173 | green 15174
+#   postgres  ${DB_PORT:-5432}
+#   redis     ${REDIS_PORT:-16379}
+
 services:
   # NGINX REVERSE PROXY & ZERO DOWNTIME LOAD BALANCER
   chat-nginx:
     image: nginx:1.27-alpine
     container_name: bima-chat-nginx
     restart: unless-stopped
-    ports:
-      - "${FRONTEND_PORT:-8095}:8095"
     volumes:
       - ./nginx:/etc/nginx/conf.d:ro
       - uploads-data:/app/packages/frontend/static/uploads:ro
-    networks:
-      - chat-net
+    network_mode: host
     depends_on:
       - backend-blue
       - frontend-blue
@@ -27,13 +33,14 @@ services:
     env_file:
       - ../.env
     environment:
-      - APP_PORT=8080
-      - DB_HOST=postgres
-      - DB_PORT=5432
+      - APP_HOST=127.0.0.1
+      - APP_PORT=18080
+      - DB_HOST=127.0.0.1
+      - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-bimachat_user}
       - DB_PASSWORD=${DB_PASSWORD:-bima_rsud_bangil_sec2026_db}
       - DB_NAME=${DB_NAME:-bima_chat_db}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://127.0.0.1:${REDIS_PORT:-16379}
       - MONOREPO_ROOT=/app
     volumes:
       - uploads-data:/app/packages/frontend/static/uploads
@@ -42,8 +49,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks:
-      - chat-net
+    network_mode: host
 
   frontend-blue:
     build:
@@ -54,13 +60,13 @@ services:
     env_file:
       - ../.env
     environment:
-      - BACKEND_INTERNAL_URL=http://backend-blue:8080
+      - BACKEND_INTERNAL_URL=http://127.0.0.1:18080
+    command: ["bun", "run", "dev", "--host", "127.0.0.1", "--port", "15173", "--strictPort"]
     volumes:
       - uploads-data:/app/packages/frontend/static/uploads
     depends_on:
       - backend-blue
-    networks:
-      - chat-net
+    network_mode: host
 
   # GREEN ENVIRONMENT (Manual profile for idle during blue-green deployment)
   backend-green:
@@ -68,18 +74,19 @@ services:
       context: ../
       dockerfile: packages/backend/develop.dockerfile
     container_name: bima-chat-backend-green
-    restart: "no"
+    restart: unless-stopped
     profiles: ["manual"]
     env_file:
       - ../.env
     environment:
-      - APP_PORT=8080
-      - DB_HOST=postgres
-      - DB_PORT=5432
+      - APP_HOST=127.0.0.1
+      - APP_PORT=18081
+      - DB_HOST=127.0.0.1
+      - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-bimachat_user}
       - DB_PASSWORD=${DB_PASSWORD:-bima_rsud_bangil_sec2026_db}
       - DB_NAME=${DB_NAME:-bima_chat_db}
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://127.0.0.1:${REDIS_PORT:-16379}
       - MONOREPO_ROOT=/app
     volumes:
       - uploads-data:/app/packages/frontend/static/uploads
@@ -88,35 +95,34 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks:
-      - chat-net
+    network_mode: host
 
   frontend-green:
     build:
       context: ../
       dockerfile: packages/frontend/develop.dockerfile
     container_name: bima-chat-frontend-green
-    restart: "no"
+    restart: unless-stopped
     profiles: ["manual"]
     env_file:
       - ../.env
     environment:
-      - BACKEND_INTERNAL_URL=http://backend-green:8080
+      - BACKEND_INTERNAL_URL=http://127.0.0.1:18081
+    command: ["bun", "run", "dev", "--host", "127.0.0.1", "--port", "15174", "--strictPort"]
     volumes:
       - uploads-data:/app/packages/frontend/static/uploads
     depends_on:
       - backend-green
-    networks:
-      - chat-net
+    network_mode: host
 
   # PERSISTENT INFRASTRUCTURE (Shared between Blue and Green)
   postgres:
     image: postgres:16-alpine
     container_name: bima-chat-postgres
     restart: unless-stopped
-    ports:
-      - "${DB_PORT:-5432}:5432"
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
     environment:
+      PGPORT: ${DB_PORT:-5432}
       POSTGRES_USER: ${DB_USER:-bimachat_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-bima_rsud_bangil_sec2026_db}
       POSTGRES_DB: ${DB_NAME:-bima_chat_db}
@@ -127,28 +133,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    networks:
-      - chat-net
+    network_mode: host
 
   redis:
     image: redis:7-alpine
     container_name: bima-chat-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: redis-server --bind 127.0.0.1 --port ${REDIS_PORT:-16379} --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-p", "${REDIS_PORT:-16379}", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
-    networks:
-      - chat-net
-
-networks:
-  chat-net:
-    name: bima-chat-net
-    driver: bridge
+    network_mode: host
 
 volumes:
   postgres-data:

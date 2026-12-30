@@ -77,7 +77,7 @@ const app = new Elysia()
   );
 
 
-app.listen(process.env.APP_PORT ?? 8080, () => {
+app.listen({ port: Number(process.env.APP_PORT ?? 8080), hostname: process.env.APP_HOST ?? "0.0.0.0" }, () => {
   console.log(`🦊 Server started at ${app.server?.url.origin}`);
 });
 
